@@ -1,0 +1,21 @@
+# Swift Package Manager & Xcode
+.build/
+.swiftpm/
+*.xcodeproj
+*.xcworkspace
+DerivedData/
+build/
+dist/
+*.dmg
+*.zip
+*.app
+
+# macOS
+.DS_Store
+*.swp
+*~
+.Trash/
+
+# IDE
+.vscode/
+.idea/

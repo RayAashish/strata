@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0D1226" />
+      <stop offset="55%" stop-color="#131B38" />
+      <stop offset="100%" stop-color="#0B0F20" />
+    </linearGradient>
+    <radialGradient id="auraCyan" cx="42%" cy="44%" r="42%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#38BDF8" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="auraViolet" cx="62%" cy="56%" r="42%">
+      <stop offset="0%" stop-color="#8B5CF6" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#8B5CF6" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="gAudio" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#06B6D4" />
+    </linearGradient>
+    <linearGradient id="gVideo" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#A78BFA" />
+      <stop offset="100%" stop-color="#7C3AED" />
+    </linearGradient>
+    <linearGradient id="gImages" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FB923C" />
+      <stop offset="100%" stop-color="#F43F5E" />
+    </linearGradient>
+    <linearGradient id="gDocs" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#34D399" />
+      <stop offset="100%" stop-color="#10B981" />
+    </linearGradient>
+    <linearGradient id="gCode" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#60A5FA" />
+      <stop offset="100%" stop-color="#2563EB" />
+    </linearGradient>
+    <filter id="dropShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="14" stdDeviation="20" flood-color="#020612" flood-opacity="0.55" />
+    </filter>
+    <filter id="slabShadow" x="-10%" y="-20%" width="120%" height="160%">
+      <feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#020612" flood-opacity="0.48" />
+    </filter>
+  </defs>
+
+  <!-- Squircle Container -->
+  <g filter="url(#dropShadow)">
+    <rect x="100" y="100" width="824" height="824" rx="186" ry="186" fill="url(#bgGrad)" />
+    <rect x="100" y="100" width="824" height="824" rx="186" ry="186" fill="url(#auraCyan)" />
+    <rect x="100" y="100" width="824" height="824" rx="186" ry="186" fill="url(#auraViolet)" />
+    <rect x="101.5" y="101.5" width="821" height="821" rx="184.5" ry="184.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="3" />
+  </g>
+
+  <!-- Five Category Strata -->
+  <g filter="url(#slabShadow)">
+    <!-- Audio -->
+    <rect x="256" y="292" width="474" height="70" rx="24" fill="url(#gAudio)" fill-opacity="0.93" />
+    <circle cx="291" cy="327" r="11" fill="#FFFFFF" fill-opacity="0.9" />
+    <rect x="316" y="322" width="356" height="10" rx="5" fill="#FFFFFF" fill-opacity="0.55" />
+
+    <!-- Video -->
+    <rect x="246" y="392" width="496" height="70" rx="24" fill="url(#gVideo)" fill-opacity="0.93" />
+    <circle cx="281" cy="427" r="11" fill="#FFFFFF" fill-opacity="0.9" />
+    <rect x="306" y="422" width="320" height="10" rx="5" fill="#FFFFFF" fill-opacity="0.55" />
+
+    <!-- Images -->
+    <rect x="235" y="492" width="520" height="70" rx="24" fill="url(#gImages)" fill-opacity="0.93" />
+    <circle cx="270" cy="527" r="11" fill="#FFFFFF" fill-opacity="0.9" />
+    <rect x="295" y="522" width="388" height="10" rx="5" fill="#FFFFFF" fill-opacity="0.55" />
+
+    <!-- Documents -->
+    <rect x="225" y="592" width="542" height="70" rx="24" fill="url(#gDocs)" fill-opacity="0.93" />
+    <circle cx="260" cy="627" r="11" fill="#FFFFFF" fill-opacity="0.9" />
+    <rect x="285" y="622" width="340" height="10" rx="5" fill="#FFFFFF" fill-opacity="0.55" />
+
+    <!-- Code -->
+    <rect x="215" y="692" width="574" height="70" rx="24" fill="url(#gCode)" fill-opacity="0.93" />
+    <circle cx="250" cy="727" r="11" fill="#FFFFFF" fill-opacity="0.9" />
+    <rect x="275" y="722" width="420" height="10" rx="5" fill="#FFFFFF" fill-opacity="0.55" />
+  </g>
+
+  <!-- Fuzzy Search Prism Lens -->
+  <g filter="url(#slabShadow)">
+    <circle cx="655" cy="635" r="145" fill="#E0F2FE" fill-opacity="0.18" stroke="#F8FAFC" stroke-width="30" />
+    <path d="M 566 586 A 104 104 0 0 1 645 531" fill="none" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="10" stroke-linecap="round" />
+    <line x1="748" y1="728" x2="805" y2="785" stroke="#F1F5F9" stroke-width="42" stroke-linecap="round" />
+  </g>
+</svg>
