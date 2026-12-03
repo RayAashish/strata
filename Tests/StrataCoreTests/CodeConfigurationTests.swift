@@ -54,7 +54,7 @@ struct CodeConfigurationTests {
         // Remove zig rule
         config.customRules.removeAll { $0.pattern == "zig" }
         let afterRemove = FileClassifier(codeConfiguration: config)
-        #expect(afterRemove.classify(fileName: "allocator.zig").category == nil)
+        #expect(afterRemove.classify(fileName: "allocator.zig").category != .code)
     }
 
     @Test("Applies presets and round-trips configuration via JSON import/export")

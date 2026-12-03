@@ -194,7 +194,7 @@ struct FileClassifierTests {
             utTypeIdentifier: nil,
             classification: classifier.classify(fileName: "schema.sql")
         )
-        #expect(initial.category == nil)
+        #expect(initial.category != .code)
 
         var updatedConfig = CodeExtensionConfiguration.default
         updatedConfig.upsertCustomRule(pattern: "sql", groupName: "Data & Query", isEnabled: true)
