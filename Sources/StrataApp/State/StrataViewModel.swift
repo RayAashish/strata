@@ -16,16 +16,34 @@ public struct ToastMessage: Identifiable, Equatable, Sendable {
     }
 }
 
+private struct QueryComputationSnapshot: Sendable {
+    let allMatches: [SearchResultItem]
+    let totalMatchedBytes: Int64
+    let extensions: [(ext: String, count: Int)]
+    let codeTags: [(tag: String, count: Int)]
+    let folders: [String]
+}
+
 @Observable
 @MainActor
 public final class StrataViewModel {
+    private static let pageChunkSize = 400
+
     // MARK: - Persisted Configuration
     public var config: StrataAppConfiguration
 
     // MARK: - Indexed File Store
     public private(set) var allIndexedFiles: [IndexedFile] = []
     public private(set) var filesByID: [UUID: IndexedFile] = [:]
+    private var filesByCategory: [FileCategory: [IndexedFile]] = [:]
+
+    // Full matched list + paginated slice rendered by SwiftUI for 120fps scrolling
+    private var allFilteredResults: [SearchResultItem] = []
+    private var resultsByID: [UUID: SearchResultItem] = [:]
     public private(set) var filteredResults: [SearchResultItem] = []
+    public private(set) var totalMatchedCount: Int = 0
+    public private(set) var totalMatchedBytes: Int64 = 0
+    public private(set) var displayLimit: Int = StrataViewModel.pageChunkSize
 
     // MARK: - Navigation & Filter State
     public var selectedScope: SidebarScope = .allFiles {
@@ -38,27 +56,29 @@ public final class StrataViewModel {
                 merged.searchScope = filterCriteria.searchScope
                 filterCriteria = merged
             } else if oldValue != selectedScope {
-                // Keep search text, reset ephemeral category-only filters when switching categories
                 filterCriteria.selectedExtensions.removeAll()
                 filterCriteria.selectedFormatGroups.removeAll()
                 filterCriteria.selectedCodeLanguages.removeAll()
                 filterCriteria.allowedCategoriesInAll.removeAll()
             }
-            recomputeResults()
+            displayLimit = Self.pageChunkSize
+            scheduleRecomputeResults(immediate: true)
         }
     }
 
     public var filterCriteria: FilterCriteria = FilterCriteria() {
         didSet {
-            scheduleRecomputeResults()
+            displayLimit = Self.pageChunkSize
+            let queryOnlyChanged = (oldValue.query != filterCriteria.query)
+            scheduleRecomputeResults(immediate: !queryOnlyChanged)
         }
     }
 
     public var autoPrioritizeFuzzyScore: Bool = true {
-        didSet { recomputeResults() }
+        didSet { scheduleRecomputeResults(immediate: true) }
     }
 
-    // MARK: - Selection & Inspector
+    // MARK: - Selection & Minimal UI Toggles
     public var selectedFileIDs: Set<UUID> = [] {
         didSet {
             let urls = selectedFiles.map(\.url)
@@ -66,7 +86,10 @@ public final class StrataViewModel {
         }
     }
 
-    public var showInspector: Bool = true
+    /// Inspector starts collapsed so the interface remains spacious and distraction-free.
+    public var showInspector: Bool = false
+    /// Filter strip starts collapsed until toggled or a filter is active.
+    public var showFiltersBar: Bool = false
 
     // MARK: - Scanning & Live Watching
     public private(set) var isScanning: Bool = false
@@ -111,20 +134,29 @@ public final class StrataViewModel {
     private let folderWatcher = FolderWatcher()
 
     private var activeScanTask: Task<Void, Never>?
+    private var activeQueryTask: Task<Void, Never>?
+    private var activeInsightsTask: Task<Void, Never>?
     private var activeDuplicateTask: Task<Void, Never>?
-    private var filterDebounceTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
 
     public init(configStore: ConfigStore = ConfigStore()) {
         self.configStore = configStore
-        let loaded = configStore.load()
+        var loaded = configStore.load()
+        let homePath = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).standardizedFileURL.path
+
+        // Auto-upgrade v1 configs or first-run empty configs so Strata scans everything automatically out of the box.
+        if loaded.schemaVersion < 2 || loaded.rootFolderPaths.isEmpty {
+            loaded.schemaVersion = 2
+            loaded.scannerPreferences.skippedDirectoryNames.formUnion(ScannerPreferences.defaultSkippedDirectoryNames)
+            loaded.rootFolderPaths = [homePath]
+            try? configStore.save(loaded)
+        }
+
         self.config = loaded
         self.filterCriteria.sensitivity = loaded.defaultSensitivity
         refreshGlobalTagIndex()
         startWatcherIfNeeded()
-        if !loaded.rootFolderPaths.isEmpty {
-            rescan(incremental: false)
-        }
+        rescan(incremental: false)
     }
 
     // MARK: - Computed Properties
@@ -137,26 +169,72 @@ public final class StrataViewModel {
         return config.sortPreferencesByScope[selectedScope.sortPreferenceKey] ?? CategorySortPreference()
     }
 
+    /// O(k) lookup where k is selection count.
     public var selectedFiles: [IndexedFile] {
-        filteredResults.compactMap { selectedFileIDs.contains($0.file.id) ? $0.file : nil }
+        selectedFileIDs.compactMap { filesByID[$0] }
     }
 
+    /// O(1) lookup for Inspector.
     public var primarySelectedResult: SearchResultItem? {
         guard let firstID = selectedFileIDs.first else { return nil }
-        return filteredResults.first(where: { $0.file.id == firstID })
+        return resultsByID[firstID] ?? filesByID[firstID].map { SearchResultItem(file: $0) }
     }
 
     public var rootFolderURLs: [URL] {
         config.rootFolderPaths.map { URL(fileURLWithPath: $0, isDirectory: true) }
     }
 
+    public var isIndexingEverythingHome: Bool {
+        let homePath = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).standardizedFileURL.path
+        return config.rootFolderPaths == [homePath]
+    }
+
+    public var hasMoreResults: Bool {
+        filteredResults.count < totalMatchedCount
+    }
+
     public var canUndoTrash: Bool { !undoTrashStack.isEmpty }
+
+    // MARK: - Pagination
+
+    public func loadMoreResultsIfNeeded(currentItemID: UUID) {
+        guard hasMoreResults else { return }
+        if let idx = filteredResults.firstIndex(where: { $0.id == currentItemID }),
+           idx >= filteredResults.count - 20 {
+            loadMoreResults()
+        }
+    }
+
+    public func loadMoreResults() {
+        guard hasMoreResults else { return }
+        displayLimit = min(allFilteredResults.count, displayLimit + Self.pageChunkSize)
+        filteredResults = Array(allFilteredResults.prefix(displayLimit))
+    }
 
     // MARK: - Root Folders & Scanning
 
     public func pickAndAddFolders() {
         let picked = FileActionsService.shared.pickFolders()
         addFolderURLs(picked)
+    }
+
+    public func targetSingleFolder() {
+        let picked = FileActionsService.shared.pickFolders()
+        guard !picked.isEmpty else { return }
+        let paths = picked.map { $0.standardizedFileURL.path }
+        config.rootFolderPaths = Array(Set(paths)).sorted()
+        persistConfig()
+        startWatcherIfNeeded()
+        rescan(incremental: false)
+    }
+
+    public func switchToScanEverythingHome() {
+        let homePath = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).standardizedFileURL.path
+        config.rootFolderPaths = [homePath]
+        persistConfig()
+        startWatcherIfNeeded()
+        rescan(incremental: false)
+        showToast("Scanning all folders in Home (~)", systemImage: "house.fill")
     }
 
     public func addFolderURLs(_ urls: [URL]) {
@@ -185,10 +263,7 @@ public final class StrataViewModel {
         startWatcherIfNeeded()
         if config.rootFolderPaths.isEmpty {
             cancelScan()
-            allIndexedFiles = []
-            filesByID = [:]
-            recomputeAggregates()
-            recomputeResults()
+            updateIndexData([])
         } else {
             rescan(incremental: false)
         }
@@ -197,10 +272,7 @@ public final class StrataViewModel {
     public func rescan(incremental: Bool = true) {
         let roots = rootFolderURLs.filter { FileManager.default.fileExists(atPath: $0.path) }
         guard !roots.isEmpty else {
-            allIndexedFiles = []
-            filesByID = [:]
-            recomputeAggregates()
-            recomputeResults()
+            updateIndexData([])
             return
         }
 
@@ -232,8 +304,6 @@ public final class StrataViewModel {
             }
 
             guard !Task.isCancelled else { return }
-            self.allIndexedFiles = outcome.files
-            self.filesByID = Dictionary(uniqueKeysWithValues: outcome.files.map { ($0.id, $0) })
             self.scanWarnings = outcome.warnings
             self.isScanning = false
             self.scanProgress = nil
@@ -241,14 +311,12 @@ public final class StrataViewModel {
 
             let formattedTime = String(format: "%.2fs", outcome.durationSeconds)
             if outcome.reusedIncrementalCount > 0 {
-                self.lastScanSummary = "Indexed \(outcome.files.count) files in \(formattedTime) (\(outcome.reusedIncrementalCount) unchanged cached)"
+                self.lastScanSummary = "\(outcome.files.count) indexed in \(formattedTime) (\(outcome.reusedIncrementalCount) cached)"
             } else {
-                self.lastScanSummary = "Indexed \(outcome.files.count) files in \(formattedTime)"
+                self.lastScanSummary = "\(outcome.files.count) indexed in \(formattedTime)"
             }
 
-            self.recomputeAggregates()
-            self.recomputeResults()
-            self.insightsSummary = self.insightsEngine.summarize(files: self.allIndexedFiles)
+            self.updateIndexData(outcome.files)
         }
     }
 
@@ -267,14 +335,14 @@ public final class StrataViewModel {
             folderWatcher.stop()
             return
         }
-        folderWatcher.start(watching: rootFolderURLs, debounceInterval: 0.55) { [weak self] changedPaths in
+        folderWatcher.start(watching: rootFolderURLs, debounceInterval: 0.75) { [weak self] changedPaths in
             Task { @MainActor [weak self] in
                 guard let self, !self.isScanning else { return }
                 let ignoredNames = self.config.scannerPreferences.skippedDirectoryNames
                 let shouldIgnore = self.config.scannerPreferences.skipHeavyBuildDirectories &&
                     changedPaths.allSatisfy { path in
                         let components = path.split(separator: "/").map(String.init)
-                        return components.contains(where: { ignoredNames.contains($0) })
+                        return components.contains(where: { $0.hasPrefix(".") || ignoredNames.contains($0) })
                     }
                 if !shouldIgnore {
                     self.rescan(incremental: true)
@@ -293,11 +361,13 @@ public final class StrataViewModel {
 
     public func reclassifyAllInMemory() {
         let classifier = FileClassifier(codeConfiguration: config.codeConfiguration)
-        allIndexedFiles = allIndexedFiles.map { classifier.reclassify($0) }
-        filesByID = Dictionary(uniqueKeysWithValues: allIndexedFiles.map { ($0.id, $0) })
-        recomputeAggregates()
-        recomputeResults()
-        insightsSummary = insightsEngine.summarize(files: allIndexedFiles)
+        let current = allIndexedFiles
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let reclassified = current.map { classifier.reclassify($0) }
+            await MainActor.run {
+                self?.updateIndexData(reclassified)
+            }
+        }
     }
 
     // MARK: - Sorting & Filtering
@@ -312,7 +382,7 @@ public final class StrataViewModel {
         }
         config.sortPreferencesByScope[selectedScope.sortPreferenceKey] = pref
         persistConfig()
-        recomputeResults()
+        scheduleRecomputeResults(immediate: true)
     }
 
     public func toggleSortDirection() {
@@ -320,7 +390,7 @@ public final class StrataViewModel {
         pref.ascending.toggle()
         config.sortPreferencesByScope[selectedScope.sortPreferenceKey] = pref
         persistConfig()
-        recomputeResults()
+        scheduleRecomputeResults(immediate: true)
     }
 
     public func resetFilters() {
@@ -344,7 +414,7 @@ public final class StrataViewModel {
             config.pinnedFilePaths.insert(file.path)
         }
         persistConfig()
-        recomputeResults()
+        scheduleRecomputeResults(immediate: true)
     }
 
     public func batchPin(_ files: [IndexedFile], pin: Bool) {
@@ -356,7 +426,7 @@ public final class StrataViewModel {
             }
         }
         persistConfig()
-        recomputeResults()
+        scheduleRecomputeResults(immediate: true)
     }
 
     public func tags(for file: IndexedFile) -> [String] {
@@ -375,7 +445,7 @@ public final class StrataViewModel {
         }
         refreshGlobalTagIndex()
         persistConfig()
-        recomputeResults()
+        scheduleRecomputeResults(immediate: true)
     }
 
     public func removeTag(_ tag: String, from file: IndexedFile) {
@@ -388,7 +458,7 @@ public final class StrataViewModel {
         }
         refreshGlobalTagIndex()
         persistConfig()
-        recomputeResults()
+        scheduleRecomputeResults(immediate: true)
     }
 
     // MARK: - Smart Filters
@@ -438,16 +508,13 @@ public final class StrataViewModel {
             if !records.isEmpty {
                 undoTrashStack.append(records)
                 let trashedPaths = Set(records.map(\.originalURL.path))
-                allIndexedFiles.removeAll { trashedPaths.contains($0.path) }
-                filesByID = Dictionary(uniqueKeysWithValues: allIndexedFiles.map { ($0.id, $0) })
                 selectedFileIDs.subtract(targets.map(\.id))
-                recomputeAggregates()
-                recomputeResults()
-                insightsSummary = insightsEngine.summarize(files: allIndexedFiles)
                 duplicateGroups = duplicateGroups.compactMap { group in
                     let remaining = group.files.filter { !trashedPaths.contains($0.path) }
                     return remaining.count >= 2 ? DuplicateGroup(sha256: group.sha256, fileSize: group.fileSize, files: remaining) : nil
                 }
+                let updated = allIndexedFiles.filter { !trashedPaths.contains($0.path) }
+                updateIndexData(updated)
                 showToast("Moved \(records.count) item(s) to Trash (⌘Z to Undo)", systemImage: "trash")
             }
         } catch {
@@ -475,7 +542,20 @@ public final class StrataViewModel {
         selectedFileIDs = Set(filteredResults.map(\.file.id))
     }
 
-    // MARK: - Duplicate Scanner
+    // MARK: - Duplicate Scanner & Insights
+
+    public func ensureInsightsComputed() {
+        let snapshot = allIndexedFiles
+        let engine = insightsEngine
+        activeInsightsTask?.cancel()
+        activeInsightsTask = Task.detached(priority: .utility) { [weak self] in
+            let summary = engine.summarize(files: snapshot)
+            guard !Task.isCancelled else { return }
+            await MainActor.run {
+                self?.insightsSummary = summary
+            }
+        }
+    }
 
     public func runDuplicateScan() {
         activeDuplicateTask?.cancel()
@@ -532,96 +612,136 @@ public final class StrataViewModel {
         }
     }
 
-    // MARK: - Internal Recomputation
+    // MARK: - Background Indexing & Off-Main-Actor Query Pipeline
 
-    private func scheduleRecomputeResults() {
-        filterDebounceTask?.cancel()
-        if allIndexedFiles.count > 8_000 && !filterCriteria.query.isEmpty {
-            filterDebounceTask = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(45))
-                guard !Task.isCancelled else { return }
-                self?.recomputeResults()
-            }
-        } else {
-            recomputeResults()
-        }
-    }
+    private func updateIndexData(_ files: [IndexedFile]) {
+        allIndexedFiles = files
 
-    private func recomputeResults() {
-        filteredResults = queryEngine.execute(
-            files: allIndexedFiles,
-            scope: selectedScope,
-            criteria: filterCriteria,
-            sortPreference: currentSortPreference,
-            pinnedPaths: config.pinnedFilePaths,
-            tagsByPath: config.fileTagsByPath,
-            smartFilters: config.smartFilters,
-            autoPrioritizeFuzzyScore: autoPrioritizeFuzzyScore
-        )
-        recomputeScopeFacets()
-    }
-
-    private func recomputeAggregates() {
+        var byID: [UUID: IndexedFile] = [:]
+        byID.reserveCapacity(files.count)
+        var byCat: [FileCategory: [IndexedFile]] = [:]
         var counts: [FileCategory: Int] = [:]
         var bytes: [FileCategory: Int64] = [:]
         var totalCount = 0
         var totalSize: Int64 = 0
 
-        for file in allIndexedFiles {
+        for file in files {
+            byID[file.id] = file
             guard let cat = file.category else { continue }
+            byCat[cat, default: []].append(file)
             counts[cat, default: 0] += 1
             bytes[cat, default: 0] += file.size
             totalCount += 1
             totalSize += file.size
         }
 
-        categoryCounts = counts
-        categoryBytes = bytes
-        totalClassifiedCount = totalCount
-        totalClassifiedBytes = totalSize
+        self.filesByID = byID
+        self.filesByCategory = byCat
+        self.categoryCounts = counts
+        self.categoryBytes = bytes
+        self.totalClassifiedCount = totalCount
+        self.totalClassifiedBytes = totalSize
+
+        scheduleRecomputeResults(immediate: true)
+        if showInsightsSheet {
+            ensureInsightsComputed()
+        } else {
+            insightsSummary = nil
+        }
     }
 
-    private func recomputeScopeFacets() {
-        var extCounts: [String: Int] = [:]
-        var codeTagCounts: [String: Int] = [:]
-        var folderSet: Set<String> = []
+    private func scheduleRecomputeResults(immediate: Bool) {
+        activeQueryTask?.cancel()
 
-        for file in allIndexedFiles {
-            switch selectedScope {
-            case .category(let cat) where file.category != cat:
-                continue
-            case .pinned where !config.pinnedFilePaths.contains(file.path):
-                continue
-            case .allFiles where file.category == nil && !filterCriteria.includeUnclassifiedInAll:
-                continue
-            default:
-                break
-            }
+        let scope = selectedScope
+        let criteria = filterCriteria
+        let sortPref = currentSortPreference
+        let pinned = config.pinnedFilePaths
+        let tags = config.fileTagsByPath
+        let smartFilters = config.smartFilters
+        let autoFuzzy = autoPrioritizeFuzzyScore
+        let engine = queryEngine
+        let limit = displayLimit
 
-            if !file.effectiveExtension.isEmpty {
-                extCounts[file.effectiveExtension, default: 0] += 1
-            }
-            for tag in file.classification.codeTags {
-                codeTagCounts[tag, default: 0] += 1
-            }
-            folderSet.insert(file.parentDirectory)
+        // Slice input to the selected category whenever we aren't searching across all files — huge speed boost!
+        let hasQuery = !criteria.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let inputFiles: [IndexedFile]
+        if let cat = scope.category, !(hasQuery && criteria.searchScope == .allIndexedFiles) {
+            inputFiles = filesByCategory[cat] ?? []
+        } else {
+            inputFiles = allIndexedFiles
         }
 
-        availableExtensionsInScope = extCounts
-            .map { ($0.key, $0.value) }
-            .sorted {
-                if $0.1 != $1.1 { return $0.1 > $1.1 }
-                return $0.0 < $1.0
+        activeQueryTask = Task.detached(priority: .userInitiated) { [weak self] in
+            if !immediate && inputFiles.count > 2_500 {
+                try? await Task.sleep(for: .milliseconds(35))
+            }
+            guard !Task.isCancelled else { return }
+
+            let results = engine.execute(
+                files: inputFiles,
+                scope: scope,
+                criteria: criteria,
+                sortPreference: sortPref,
+                pinnedPaths: pinned,
+                tagsByPath: tags,
+                smartFilters: smartFilters,
+                autoPrioritizeFuzzyScore: autoFuzzy
+            )
+            guard !Task.isCancelled else { return }
+
+            var totalBytes: Int64 = 0
+            var extCounts: [String: Int] = [:]
+            var codeTagCounts: [String: Int] = [:]
+            var folderSet: Set<String> = []
+
+            for r in results {
+                totalBytes += r.file.size
             }
 
-        availableCodeTagsInScope = codeTagCounts
-            .map { ($0.key, $0.value) }
-            .sorted {
-                if $0.1 != $1.1 { return $0.1 > $1.1 }
-                return $0.0 < $1.0
+            for file in inputFiles {
+                if case .pinned = scope, !pinned.contains(file.path) { continue }
+                if case .allFiles = scope, file.category == nil && !criteria.includeUnclassifiedInAll { continue }
+                if !file.effectiveExtension.isEmpty {
+                    extCounts[file.effectiveExtension, default: 0] += 1
+                }
+                for tag in file.classification.codeTags {
+                    codeTagCounts[tag, default: 0] += 1
+                }
+                if folderSet.count < 80 {
+                    folderSet.insert(file.parentDirectory)
+                }
             }
 
-        availableFoldersInScope = Array(folderSet).sorted()
+            let sortedExts = extCounts
+                .map { ($0.key, $0.value) }
+                .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
+            let sortedTags = codeTagCounts
+                .map { ($0.key, $0.value) }
+                .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
+            let sortedFolders = Array(folderSet).sorted()
+
+            let snapshot = QueryComputationSnapshot(
+                allMatches: results,
+                totalMatchedBytes: totalBytes,
+                extensions: Array(sortedExts.prefix(40)),
+                codeTags: sortedTags,
+                folders: sortedFolders
+            )
+            guard !Task.isCancelled else { return }
+
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.allFilteredResults = snapshot.allMatches
+                self.totalMatchedCount = snapshot.allMatches.count
+                self.totalMatchedBytes = snapshot.totalMatchedBytes
+                self.filteredResults = Array(snapshot.allMatches.prefix(limit))
+                self.resultsByID = Dictionary(uniqueKeysWithValues: self.filteredResults.map { ($0.id, $0) })
+                self.availableExtensionsInScope = snapshot.extensions
+                self.availableCodeTagsInScope = snapshot.codeTags
+                self.availableFoldersInScope = snapshot.folders
+            }
+        }
     }
 
     private func refreshGlobalTagIndex() {

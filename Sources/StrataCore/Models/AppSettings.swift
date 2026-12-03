@@ -55,14 +55,17 @@ public struct ScannerPreferences: Codable, Hashable, Sendable {
     }
 
     public static let defaultSkippedDirectoryNames: Set<String> = [
+        "Library", "Applications", "Virtual Machines.localized", ".Trash",
         "node_modules", ".git", "DerivedData", ".build", "target", "build",
         "dist", ".venv", "venv", "__pycache__", ".next", ".gradle", "Pods",
-        ".cache", ".swiftpm", ".idea", ".DS_Store"
+        ".cache", ".swiftpm", ".idea", ".DS_Store", ".cargo", ".rustup",
+        ".m2", ".npm", ".yarn", ".android", ".local"
     ]
 }
 
 /// Complete application persisted configuration.
 public struct StrataAppConfiguration: Codable, Hashable, Sendable {
+    public var schemaVersion: Int
     public var rootFolderPaths: [String]
     public var codeConfiguration: CodeExtensionConfiguration
     public var scannerPreferences: ScannerPreferences
@@ -75,6 +78,7 @@ public struct StrataAppConfiguration: Codable, Hashable, Sendable {
     public var resultDisplayMode: ResultDisplayMode
 
     public init(
+        schemaVersion: Int = 2,
         rootFolderPaths: [String] = [],
         codeConfiguration: CodeExtensionConfiguration = .default,
         scannerPreferences: ScannerPreferences = ScannerPreferences(),
@@ -86,6 +90,7 @@ public struct StrataAppConfiguration: Codable, Hashable, Sendable {
         defaultSensitivity: FuzzySensitivity = .balanced,
         resultDisplayMode: ResultDisplayMode = .list
     ) {
+        self.schemaVersion = schemaVersion
         self.rootFolderPaths = rootFolderPaths
         self.codeConfiguration = codeConfiguration
         self.scannerPreferences = scannerPreferences
@@ -96,6 +101,27 @@ public struct StrataAppConfiguration: Codable, Hashable, Sendable {
         self.appearanceMode = appearanceMode
         self.defaultSensitivity = defaultSensitivity
         self.resultDisplayMode = resultDisplayMode
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, rootFolderPaths, codeConfiguration, scannerPreferences
+        case sortPreferencesByScope, smartFilters, pinnedFilePaths, fileTagsByPath
+        case appearanceMode, defaultSensitivity, resultDisplayMode
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.schemaVersion = try c.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? 1
+        self.rootFolderPaths = try c.decodeIfPresent([String].self, forKey: .rootFolderPaths) ?? []
+        self.codeConfiguration = try c.decodeIfPresent(CodeExtensionConfiguration.self, forKey: .codeConfiguration) ?? .default
+        self.scannerPreferences = try c.decodeIfPresent(ScannerPreferences.self, forKey: .scannerPreferences) ?? ScannerPreferences()
+        self.sortPreferencesByScope = try c.decodeIfPresent([String: CategorySortPreference].self, forKey: .sortPreferencesByScope) ?? Self.defaultSortPreferences
+        self.smartFilters = try c.decodeIfPresent([SmartFilterPreset].self, forKey: .smartFilters) ?? Self.defaultSmartFilters
+        self.pinnedFilePaths = try c.decodeIfPresent(Set<String>.self, forKey: .pinnedFilePaths) ?? []
+        self.fileTagsByPath = try c.decodeIfPresent([String: [String]].self, forKey: .fileTagsByPath) ?? [:]
+        self.appearanceMode = try c.decodeIfPresent(AppAppearanceMode.self, forKey: .appearanceMode) ?? .system
+        self.defaultSensitivity = try c.decodeIfPresent(FuzzySensitivity.self, forKey: .defaultSensitivity) ?? .balanced
+        self.resultDisplayMode = try c.decodeIfPresent(ResultDisplayMode.self, forKey: .resultDisplayMode) ?? .list
     }
 
     public static let defaultSortPreferences: [String: CategorySortPreference] = [

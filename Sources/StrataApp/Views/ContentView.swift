@@ -13,30 +13,43 @@ public struct ContentView: View {
     public var body: some View {
         NavigationSplitView {
             SidebarView(viewModel: viewModel)
-                .navigationSplitViewColumnWidth(min: 225, ideal: 255, max: 320)
-        } content: {
-            VStack(spacing: 0) {
-                TopToolbarAndFilterBar(viewModel: viewModel)
-                Divider()
-                mainContentPane
-                Divider()
-                bottomStatusBar
-            }
-            .navigationSplitViewColumnWidth(min: 500, ideal: 680)
+                .navigationSplitViewColumnWidth(min: 215, ideal: 245, max: 300)
         } detail: {
-            if viewModel.showInspector {
-                FileInspectorView(viewModel: viewModel)
-                    .navigationSplitViewColumnWidth(min: 270, ideal: 315, max: 390)
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    TopToolbarAndFilterBar(viewModel: viewModel)
+                    Divider()
+                    mainContentPane
+                    Divider()
+                    bottomStatusBar
+                }
+                .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+
+                if viewModel.showInspector {
+                    Divider()
+                    FileInspectorView(viewModel: viewModel)
+                        .frame(width: 300)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
             }
         }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
-                Button {
-                    viewModel.pickAndAddFolders()
-                } label: {
-                    Label("Add Folder", systemImage: "folder.badge.plus")
+                if !viewModel.isIndexingEverythingHome {
+                    Button {
+                        viewModel.switchToScanEverythingHome()
+                    } label: {
+                        Label("All Mac Files", systemImage: "house")
+                    }
+                    .help("Scan all folders in Home (~)")
                 }
-                .help("Add folder to index (⌘O)")
+
+                Button {
+                    viewModel.targetSingleFolder()
+                } label: {
+                    Label("Target Folder", systemImage: "folder.badge.plus")
+                }
+                .help("Target a specific folder (⌘O)")
 
                 if viewModel.isScanning {
                     Button {
@@ -53,7 +66,7 @@ public struct ContentView: View {
                         Label("Rescan", systemImage: "arrow.clockwise")
                     }
                     .disabled(viewModel.config.rootFolderPaths.isEmpty)
-                    .help("Incremental rescan (⌘R)")
+                    .help("Refresh index (⌘R)")
                 }
             }
 
@@ -85,6 +98,7 @@ public struct ContentView: View {
                 .help("Configure Code languages & custom extensions")
 
                 Button {
+                    viewModel.ensureInsightsComputed()
                     viewModel.showInsightsSheet = true
                 } label: {
                     Label("Insights", systemImage: "chart.pie")
@@ -92,11 +106,13 @@ public struct ContentView: View {
                 .help("Storage Insights & Duplicate Finder")
 
                 Button {
-                    viewModel.showInspector.toggle()
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        viewModel.showInspector.toggle()
+                    }
                 } label: {
                     Label("Inspector", systemImage: "sidebar.right")
                 }
-                .help("Toggle Inspector Pane")
+                .help("Toggle Inspector Pane (⌘I)")
             }
         }
         .overlay(alignment: .bottom) {
@@ -277,10 +293,14 @@ public struct ContentView: View {
                 Text("Scanning: \(p.scannedFiles) files · \(StrataTheme.formatBytes(p.totalBytes))")
                     .font(.caption.monospacedDigit())
             } else {
-                Text("\(viewModel.filteredResults.count) shown")
-                    .font(.caption.monospacedDigit().weight(.medium))
-                let shownBytes = viewModel.filteredResults.reduce(Int64(0)) { $0 + $1.file.size }
-                Text("(\(StrataTheme.formatBytes(shownBytes)))")
+                if viewModel.hasMoreResults {
+                    Text("Showing \(viewModel.filteredResults.count) of \(viewModel.totalMatchedCount) files")
+                        .font(.caption.monospacedDigit().weight(.medium))
+                } else {
+                    Text("\(viewModel.totalMatchedCount) files")
+                        .font(.caption.monospacedDigit().weight(.medium))
+                }
+                Text("(\(StrataTheme.formatBytes(viewModel.totalMatchedBytes)))")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                 if !viewModel.selectedFileIDs.isEmpty {

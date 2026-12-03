@@ -27,4 +27,25 @@ struct ConfigStoreTests {
         #expect(loaded.sortPreferencesByScope[FileCategory.audio.rawValue]?.field == .size)
         #expect(loaded.pinnedFilePaths.contains("/Users/test/Projects/README.md"))
     }
+
+    @Test("Decodes legacy v1 config JSON gracefully with schemaVersion 1")
+    func decodesLegacyV1Config() throws {
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("StrataLegacyConfig_\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = ConfigStore(configDirectoryURL: tmpDir)
+        let legacyJSON = """
+        {
+          "appearanceMode": "dark",
+          "rootFolderPaths": ["/Users/test/Documents"]
+        }
+        """
+        try Data(legacyJSON.utf8).write(to: store.configFileURL)
+
+        let loaded = store.load()
+        #expect(loaded.schemaVersion == 1)
+        #expect(loaded.appearanceMode == .dark)
+        #expect(loaded.rootFolderPaths == ["/Users/test/Documents"])
+    }
 }

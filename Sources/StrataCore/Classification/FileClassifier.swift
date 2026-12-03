@@ -61,8 +61,8 @@ public struct FileClassifier: Sendable {
         self.exactFilenameCodeMap = exactNames
     }
 
-    /// Classifies a file from its filename, optional UTType, and optional on-disk URL (used for ambiguous `.ts` inspection).
-    public func classify(fileName: String, utType: UTType? = nil, fileURL: URL? = nil) -> ClassificationResult {
+    /// Classifies a file from its filename, optional UTType, and optional on-disk URL/size (used for ambiguous `.ts` inspection).
+    public func classify(fileName: String, utType: UTType? = nil, fileURL: URL? = nil, fileSize: Int64? = nil) -> ClassificationResult {
         let lowerName = fileName.lowercased()
         let singleExt = (fileName as NSString).pathExtension.lowercased()
         let resolvedUTType = utType ?? (!singleExt.isEmpty ? UTType(filenameExtension: singleExt) : nil)
@@ -94,8 +94,10 @@ public struct FileClassifier: Sendable {
         }
 
         // 3. Disambiguate `.ts` (TypeScript source vs MPEG-2 Transport Stream binary).
+        // Skip opening small files (< 64 KB) during bulk scans since real MPEG-TS streams exceed 64 KB.
         if singleExt == "ts", let matches = singleCodeMap["ts"], !matches.isEmpty {
-            if let fileURL, Self.looksLikeMPEGTransportStream(url: fileURL) {
+            let shouldSniffBytes = (fileSize == nil || fileSize! >= 65_536)
+            if shouldSniffBytes, let fileURL, Self.looksLikeMPEGTransportStream(url: fileURL) {
                 return ClassificationResult(
                     category: .video,
                     matchedExtension: "ts",
@@ -230,7 +232,7 @@ public struct FileClassifier: Sendable {
     public func reclassify(_ file: IndexedFile) -> IndexedFile {
         var copy = file
         let ut = file.utTypeIdentifier.flatMap { UTType($0) }
-        copy.classification = classify(fileName: file.name, utType: ut, fileURL: file.url)
+        copy.classification = classify(fileName: file.name, utType: ut, fileURL: file.url, fileSize: file.size)
         return copy
     }
 

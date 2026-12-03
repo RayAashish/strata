@@ -5,7 +5,7 @@ public struct FileGalleryGridView: View {
     @Bindable var viewModel: StrataViewModel
 
     private let columns = [
-        GridItem(.adaptive(minimum: 155, maximum: 200), spacing: 14)
+        GridItem(.adaptive(minimum: 160, maximum: 205), spacing: 14)
     ]
 
     public init(viewModel: StrataViewModel) {
@@ -21,6 +21,9 @@ public struct FileGalleryGridView: View {
                         isSelected: viewModel.selectedFileIDs.contains(item.file.id),
                         isPinned: viewModel.isPinned(item.file)
                     )
+                    .onAppear {
+                        viewModel.loadMoreResultsIfNeeded(currentItemID: item.id)
+                    }
                     .onTapGesture(count: 2) {
                         FileActionsService.shared.openWithDefaultApp(item.file.url)
                     }
@@ -61,6 +64,15 @@ public struct FileGalleryGridView: View {
                 }
             }
             .padding(16)
+
+            if viewModel.hasMoreResults {
+                Button("Show More (\(viewModel.totalMatchedCount - viewModel.filteredResults.count) remaining)") {
+                    viewModel.loadMoreResults()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .padding(.bottom, 16)
+            }
         }
         .onKeyPress(.space) {
             if !viewModel.selectedFiles.isEmpty {
@@ -79,13 +91,14 @@ private struct GalleryCard: View {
     @State private var thumbnail: NSImage?
 
     var body: some View {
-        let tint = item.file.category.map(StrataTheme.color(for:)) ?? .accentColor
+        let file = item.file
+        let tint = file.category.map(StrataTheme.color(for:)) ?? .accentColor
 
         VStack(alignment: .leading, spacing: 8) {
             ZStack(alignment: .topTrailing) {
                 RoundedRectangle(cornerRadius: 8)
                     .fill(Color.secondary.opacity(0.08))
-                    .frame(height: 112)
+                    .frame(height: 110)
                     .overlay {
                         if let thumbnail {
                             Image(nsImage: thumbnail)
@@ -94,10 +107,14 @@ private struct GalleryCard: View {
                                 .padding(6)
                                 .clipShape(RoundedRectangle(cornerRadius: 6))
                         } else {
-                            Image(nsImage: NSWorkspace.shared.icon(forFile: item.file.path))
-                                .resizable()
-                                .aspectRatio(contentMode: .fit)
-                                .frame(width: 48, height: 48)
+                            Image(nsImage: IconCache.shared.icon(
+                                forExtension: file.fileExtension,
+                                utTypeIdentifier: file.utTypeIdentifier,
+                                isPackage: file.isPackage
+                            ))
+                            .resizable()
+                            .aspectRatio(contentMode: .fit)
+                            .frame(width: 44, height: 44)
                         }
                     }
 
@@ -121,21 +138,28 @@ private struct GalleryCard: View {
                 .padding(6)
             }
 
-            HighlightedText(
-                text: item.file.name,
-                ranges: item.fuzzyMatch?.nameHighlightRanges ?? [],
-                highlightColor: tint,
-                baseFont: .callout.weight(.medium)
-            )
-            .lineLimit(2)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            if let ranges = item.fuzzyMatch?.nameHighlightRanges, !ranges.isEmpty {
+                HighlightedText(
+                    text: file.name,
+                    ranges: ranges,
+                    highlightColor: tint,
+                    baseFont: .callout.weight(.medium)
+                )
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(file.name)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
 
             HStack {
-                Text(item.file.classification.codeLanguage ?? item.file.effectiveExtension.uppercased())
+                Text(file.classification.codeLanguage ?? file.effectiveExtension.uppercased())
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(tint)
                 Spacer()
-                Text(StrataTheme.formatBytes(item.file.size))
+                Text(StrataTheme.formatBytes(file.size))
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(.secondary)
             }
@@ -149,8 +173,16 @@ private struct GalleryCard: View {
             RoundedRectangle(cornerRadius: 10)
                 .stroke(isSelected ? Color.accentColor : Color.secondary.opacity(0.18), lineWidth: isSelected ? 2 : 1)
         )
-        .task(id: item.file.path) {
-            thumbnail = await ThumbnailCache.shared.loadThumbnail(for: item.file.url, size: CGSize(width: 240, height: 180))
+        .task(id: file.path) {
+            if let cached = ThumbnailCache.shared.cachedImage(for: file.url, maxPixelSize: 180) {
+                thumbnail = cached
+            } else if shouldLoadRichThumbnail(file: file) {
+                thumbnail = await ThumbnailCache.shared.loadThumbnail(for: file.url, size: CGSize(width: 180, height: 135))
+            }
         }
+    }
+
+    private func shouldLoadRichThumbnail(file: IndexedFile) -> Bool {
+        file.category == .images || file.category == .video || file.effectiveExtension == "pdf"
     }
 }

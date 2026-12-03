@@ -18,12 +18,28 @@ public struct FileResultsListView: View {
                 )
                 .tag(item.file.id)
                 .contentShape(Rectangle())
+                .onAppear {
+                    viewModel.loadMoreResultsIfNeeded(currentItemID: item.id)
+                }
                 .onTapGesture(count: 2) {
                     FileActionsService.shared.openWithDefaultApp(item.file.url)
                 }
                 .contextMenu {
                     contextMenuContent(for: item.file)
                 }
+            }
+
+            if viewModel.hasMoreResults {
+                HStack {
+                    Spacer()
+                    Button("Show More (\(viewModel.totalMatchedCount - viewModel.filteredResults.count) remaining)") {
+                        viewModel.loadMoreResults()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    Spacer()
+                }
+                .padding(.vertical, 8)
             }
         }
         .listStyle(.inset(alternatesRowBackgrounds: true))
@@ -52,18 +68,6 @@ public struct FileResultsListView: View {
 
         Button("Open") {
             for u in urls { FileActionsService.shared.openWithDefaultApp(u) }
-        }
-        Menu("Open With") {
-            let apps = FileActionsService.shared.compatibleApplications(for: file.url)
-            if apps.isEmpty {
-                Text("No registered applications")
-            } else {
-                ForEach(apps) { app in
-                    Button(app.name) {
-                        FileActionsService.shared.open(urls, withApplicationAt: app.url)
-                    }
-                }
-            }
         }
         Button("Quick Look (Space)") {
             QuickLookCoordinator.shared.togglePreview(for: urls)
@@ -107,27 +111,40 @@ private struct FileResultRow: View {
 
     private static let dateFormatter: DateFormatter = {
         let df = DateFormatter()
-        df.dateStyle = .medium
+        df.dateStyle = .short
         df.timeStyle = .short
         return df
     }()
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: item.file.path))
-                .resizable()
-                .aspectRatio(contentMode: .fit)
-                .frame(width: 28, height: 28)
+        let file = item.file
+        let tint = file.category.map(StrataTheme.color(for:)) ?? .accentColor
 
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(spacing: 10) {
+            Image(nsImage: IconCache.shared.icon(
+                forExtension: file.fileExtension,
+                utTypeIdentifier: file.utTypeIdentifier,
+                isPackage: file.isPackage
+            ))
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .frame(width: 24, height: 24)
+
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    HighlightedText(
-                        text: item.file.name,
-                        ranges: item.fuzzyMatch?.nameHighlightRanges ?? [],
-                        highlightColor: categoryTint,
-                        baseFont: .body.weight(.medium)
-                    )
-                    .lineLimit(1)
+                    if let ranges = item.fuzzyMatch?.nameHighlightRanges, !ranges.isEmpty {
+                        HighlightedText(
+                            text: file.name,
+                            ranges: ranges,
+                            highlightColor: tint,
+                            baseFont: .body.weight(.medium)
+                        )
+                        .lineLimit(1)
+                    } else {
+                        Text(file.name)
+                            .font(.body.weight(.medium))
+                            .lineLimit(1)
+                    }
 
                     if isPinned {
                         Image(systemName: "pin.fill")
@@ -144,44 +161,44 @@ private struct FileResultRow: View {
                     }
                 }
 
-                HStack(spacing: 6) {
+                if let pathRanges = item.fuzzyMatch?.pathHighlightRanges, !pathRanges.isEmpty {
                     HighlightedText(
-                        text: item.file.relativePath,
-                        ranges: item.fuzzyMatch?.pathHighlightRanges ?? [],
+                        text: file.relativePath,
+                        ranges: pathRanges,
                         highlightColor: .accentColor,
                         baseFont: .caption
                     )
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                } else {
+                    Text(file.relativePath)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
                 }
             }
 
             Spacer(minLength: 8)
 
-            // Fuzzy relevance pill when searching
             if let match = item.fuzzyMatch {
-                HStack(spacing: 4) {
-                    Text(match.kind.badgeTitle)
-                        .font(.caption2.weight(.semibold))
-                    Text("\(Int((match.score * 100).rounded()))%")
-                        .font(.caption2.monospacedDigit())
-                }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .foregroundStyle(categoryTint)
-                .background(categoryTint.opacity(0.14), in: Capsule())
+                Text("\(Int((match.score * 100).rounded()))% · \(match.kind.badgeTitle)")
+                    .font(.caption2.monospacedDigit().weight(.medium))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .foregroundStyle(tint)
+                    .background(tint.opacity(0.12), in: Capsule())
             }
 
-            // Category / Code Language Tag
-            if let lang = item.file.classification.codeLanguage {
+            if let lang = file.classification.codeLanguage {
                 Text(lang)
                     .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 2)
                     .foregroundStyle(StrataTheme.color(for: .code))
                     .background(StrataTheme.color(for: .code).opacity(0.12), in: Capsule())
-            } else if let cat = item.file.category {
+            } else if let cat = file.category {
                 Text(cat.displayName)
                     .font(.caption2.weight(.medium))
                     .padding(.horizontal, 7)
@@ -190,25 +207,16 @@ private struct FileResultRow: View {
                     .background(StrataTheme.color(for: cat).opacity(0.12), in: Capsule())
             }
 
-            Text(item.file.effectiveExtension.isEmpty ? "—" : ".\(item.file.effectiveExtension)")
-                .font(.caption.monospaced())
+            Text(StrataTheme.formatBytes(file.size))
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
                 .frame(width: 68, alignment: .trailing)
 
-            Text(StrataTheme.formatBytes(item.file.size))
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 72, alignment: .trailing)
-
-            Text(Self.dateFormatter.string(from: item.file.dateModified))
+            Text(Self.dateFormatter.string(from: file.dateModified))
                 .font(.caption)
                 .foregroundStyle(.tertiary)
-                .frame(width: 145, alignment: .trailing)
+                .frame(width: 120, alignment: .trailing)
         }
-        .padding(.vertical, 3)
-    }
-
-    private var categoryTint: Color {
-        item.file.category.map(StrataTheme.color(for:)) ?? .accentColor
+        .padding(.vertical, 2)
     }
 }

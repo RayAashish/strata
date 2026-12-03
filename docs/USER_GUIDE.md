@@ -3,8 +3,9 @@
 ## Getting Started
 
 1. **Launch Strata** (`Strata.app` or `swift run Strata`).
-2. **Add Folder(s)**: Click **Choose Folder to Index...** (or press `⌘O`), or drag and drop one or more folders directly onto the Strata window.
-3. Strata concurrently classifies every file into **Audio**, **Video**, **Images**, **Documents**, and **Code** while skipping heavy dependency directories (`node_modules`, `.git`, `.build`, `DerivedData`, `.venv`, etc.) by default.
+2. **Automatic Everything Scan**: On launch, Strata automatically scans all your user folders across Home (`~` — including `Desktop`, `Documents`, `Downloads`, `Music`, `Movies`, `Pictures`, and project directories) into **Audio**, **Video**, **Images**, **Documents**, and **Code**, while skipping heavy system/dependency directories (`Library`, `Applications`, `.Trash`, `node_modules`, `.git`, `DerivedData`, `.venv`, etc.).
+3. **Target a Folder Anytime**: Click **Target Folder** (`⌘O`) or drag and drop folders onto the window to focus on a specific project or drive, and click **All Mac Files** (`⇧⌘H`) to return to scanning everything.
+4. **Minimal Distraction-Free Layout**: Filters (`⇧⌘F`) and the Inspector drawer (`⌘I`) stay tucked away until needed, while `Space` opens macOS Quick Look and double-click opens files immediately.
 
 ---
 

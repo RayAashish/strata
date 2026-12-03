@@ -17,12 +17,12 @@ public struct TopToolbarAndFilterBar: View {
 
     public var body: some View {
         VStack(spacing: 8) {
-            // Primary Fuzzy Search + Sensitivity + Scope Bar
+            // Single clean, non-wrapping primary search + compact action bar
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
                         .foregroundStyle(.secondary)
-                    TextField("Fuzzy search files, acronyms (pms), typos, or paths (src/auth)...", text: $viewModel.filterCriteria.query)
+                    TextField("Search files, acronyms (pms), typos, or paths...", text: $viewModel.filterCriteria.query)
                         .textFieldStyle(.plain)
                         .focused($searchFocused)
                         .onExitCommand {
@@ -32,6 +32,10 @@ public struct TopToolbarAndFilterBar: View {
                         }
 
                     if !viewModel.filterCriteria.query.isEmpty {
+                        Text("\(viewModel.totalMatchedCount)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+
                         Button {
                             viewModel.filterCriteria.query = ""
                         } label: {
@@ -46,84 +50,162 @@ public struct TopToolbarAndFilterBar: View {
                 .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
-                        .stroke(searchFocused ? Color.accentColor.opacity(0.65) : Color.secondary.opacity(0.18), lineWidth: 1)
+                        .stroke(searchFocused ? Color.accentColor.opacity(0.6) : Color.secondary.opacity(0.16), lineWidth: 1)
                 )
 
-                Picker("Sensitivity", selection: $viewModel.filterCriteria.sensitivity) {
+                // Compact non-wrapping Sensitivity Menu
+                Menu {
                     ForEach(FuzzySensitivity.allCases) { sens in
-                        Text(sens.displayName).tag(sens)
+                        Button {
+                            viewModel.filterCriteria.sensitivity = sens
+                        } label: {
+                            HStack {
+                                Text("\(sens.displayName) — \(sens.description)")
+                                if viewModel.filterCriteria.sensitivity == sens {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
                     }
+                } label: {
+                    Label(viewModel.filterCriteria.sensitivity.displayName, systemImage: "sparkle.magnifyingglass")
+                        .font(.caption)
                 }
-                .pickerStyle(.segmented)
-                .frame(width: 215)
-                .help(viewModel.filterCriteria.sensitivity.description)
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+                .help("Fuzzy Sensitivity: \(viewModel.filterCriteria.sensitivity.description)")
 
-                Picker("Scope", selection: $viewModel.filterCriteria.searchScope) {
+                // Compact Search Scope Menu
+                Menu {
                     ForEach(SearchScope.allCases) { scope in
-                        Text(scope.displayName).tag(scope)
+                        Button {
+                            viewModel.filterCriteria.searchScope = scope
+                        } label: {
+                            HStack {
+                                Text(scope.displayName)
+                                if viewModel.filterCriteria.searchScope == scope {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
                     }
+                } label: {
+                    Label(shortScopeLabel, systemImage: "scope")
+                        .font(.caption)
                 }
-                .pickerStyle(.menu)
-                .frame(width: 150)
-            }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
 
-            // Secondary Rich Filtering + Sorting Strip
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    extensionFilterMenu
-                    categorySpecificFilterMenu
-                    sizeFilterButton
-                    dateFilterButton
-                    pathFilterButton
-
-                    Toggle(isOn: $viewModel.filterCriteria.includeHiddenFiles) {
-                        Label("Hidden", systemImage: "eye")
+                // Sort Menu + Direction Toggle
+                HStack(spacing: 4) {
+                    Menu {
+                        ForEach(SortField.allCases) { field in
+                            Button {
+                                viewModel.setSortField(field)
+                            } label: {
+                                HStack {
+                                    Text(field.displayName)
+                                    if viewModel.currentSortPreference.field == field {
+                                        Image(systemName: "checkmark")
+                                    }
+                                }
+                            }
+                        }
+                        Divider()
+                        Toggle("Auto-rank by Fuzzy Score while searching", isOn: $viewModel.autoPrioritizeFuzzyScore)
+                    } label: {
+                        Label(viewModel.currentSortPreference.field.displayName, systemImage: "arrow.up.arrow.down")
                             .font(.caption)
                     }
-                    .toggleStyle(.button)
-                    .controlSize(.small)
-
-                    if viewModel.selectedScope == .allFiles {
-                        Toggle(isOn: $viewModel.filterCriteria.includeUnclassifiedInAll) {
-                            Label("Unclassified", systemImage: "questionmark.folder")
-                                .font(.caption)
-                        }
-                        .toggleStyle(.button)
-                        .controlSize(.small)
-                    }
-
-                    if !viewModel.allKnownTags.isEmpty {
-                        tagFilterMenu
-                    }
-
-                    if viewModel.filterCriteria.isActiveNonQueryFilter {
-                        Button {
-                            viewModel.resetFilters()
-                        } label: {
-                            Label("Reset", systemImage: "xmark.circle")
-                                .font(.caption)
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                        .tint(.red)
-                    }
-
-                    Divider()
-                        .frame(height: 18)
-                        .padding(.horizontal, 2)
-
-                    sortMenu
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
 
                     Button {
                         viewModel.toggleSortDirection()
                     } label: {
                         Image(systemName: viewModel.currentSortPreference.ascending ? "arrow.up" : "arrow.down")
-                            .font(.caption.bold())
+                            .font(.caption2.bold())
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                    .buttonStyle(.plain)
                     .help(viewModel.currentSortPreference.ascending ? "Ascending" : "Descending")
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 7))
+
+                // Collapsible Filters Drawer Toggle
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        viewModel.showFiltersBar.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                        Text("Filters")
+                        if viewModel.filterCriteria.isActiveNonQueryFilter {
+                            Circle()
+                                .fill(Color.accentColor)
+                                .frame(width: 6, height: 6)
+                        }
+                    }
+                    .font(.caption)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .tint(viewModel.showFiltersBar || viewModel.filterCriteria.isActiveNonQueryFilter ? .accentColor : nil)
+            }
+
+            // Expandable Filter Strip (hidden by default for clean minimal look)
+            if viewModel.showFiltersBar || viewModel.filterCriteria.isActiveNonQueryFilter {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        extensionFilterMenu
+                        categorySpecificFilterMenu
+                        sizeFilterButton
+                        dateFilterButton
+                        pathFilterButton
+
+                        Toggle(isOn: $viewModel.filterCriteria.includeHiddenFiles) {
+                            Label("Hidden", systemImage: "eye")
+                                .font(.caption)
+                        }
+                        .toggleStyle(.button)
+                        .controlSize(.small)
+
+                        if viewModel.selectedScope == .allFiles {
+                            Toggle(isOn: $viewModel.filterCriteria.includeUnclassifiedInAll) {
+                                Label("Unclassified", systemImage: "questionmark.folder")
+                                    .font(.caption)
+                            }
+                            .toggleStyle(.button)
+                            .controlSize(.small)
+                        }
+
+                        if !viewModel.allKnownTags.isEmpty {
+                            tagFilterMenu
+                        }
+
+                        if viewModel.filterCriteria.isActiveNonQueryFilter {
+                            Button {
+                                viewModel.resetFilters()
+                            } label: {
+                                Label("Reset", systemImage: "xmark.circle")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .tint(.red)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .padding(.horizontal, 12)
@@ -134,7 +216,15 @@ public struct TopToolbarAndFilterBar: View {
         }
     }
 
-    // MARK: - Sub-Menus
+    private var shortScopeLabel: String {
+        switch viewModel.filterCriteria.searchScope {
+        case .currentCategory: return "This View"
+        case .selectedFolder: return "Folder"
+        case .allIndexedFiles: return "All Files"
+        }
+    }
+
+    // MARK: - Filter Sub-Menus
 
     @ViewBuilder
     private var extensionFilterMenu: some View {
@@ -168,6 +258,7 @@ public struct TopToolbarAndFilterBar: View {
                 .font(.caption)
         }
         .menuStyle(.borderlessButton)
+        .fixedSize()
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(viewModel.filterCriteria.selectedExtensions.isEmpty ? Color.secondary.opacity(0.10) : Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
@@ -209,6 +300,7 @@ public struct TopToolbarAndFilterBar: View {
                         .font(.caption)
                 }
                 .menuStyle(.borderlessButton)
+                .fixedSize()
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(viewModel.filterCriteria.selectedCodeLanguages.isEmpty ? Color.secondary.opacity(0.10) : Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
@@ -241,6 +333,7 @@ public struct TopToolbarAndFilterBar: View {
                         .font(.caption)
                 }
                 .menuStyle(.borderlessButton)
+                .fixedSize()
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(viewModel.filterCriteria.selectedFormatGroups.isEmpty ? Color.secondary.opacity(0.10) : Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
@@ -274,6 +367,7 @@ public struct TopToolbarAndFilterBar: View {
                     .font(.caption)
             }
             .menuStyle(.borderlessButton)
+            .fixedSize()
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(viewModel.filterCriteria.allowedCategoriesInAll.isEmpty ? Color.secondary.opacity(0.10) : Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
@@ -405,7 +499,7 @@ public struct TopToolbarAndFilterBar: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Folder & Path Filter")
                     .font(.headline)
-                TextField("Relative path contains (e.g. Sources/Models)", text: $viewModel.filterCriteria.pathFilter)
+                TextField("Relative path contains (e.g. Movies, Coding)", text: $viewModel.filterCriteria.pathFilter)
                     .textFieldStyle(.roundedBorder)
 
                 Picker("Subfolder", selection: Binding<String?>(
@@ -456,35 +550,9 @@ public struct TopToolbarAndFilterBar: View {
                 .font(.caption)
         }
         .menuStyle(.borderlessButton)
+        .fixedSize()
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(viewModel.filterCriteria.requiredTag == nil ? Color.secondary.opacity(0.10) : Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 6))
-    }
-
-    @ViewBuilder
-    private var sortMenu: some View {
-        Menu {
-            ForEach(SortField.allCases) { field in
-                Button {
-                    viewModel.setSortField(field)
-                } label: {
-                    HStack {
-                        Text(field.displayName)
-                        if viewModel.currentSortPreference.field == field {
-                            Image(systemName: "checkmark")
-                        }
-                    }
-                }
-            }
-            Divider()
-            Toggle("Auto-rank by Fuzzy Score while searching", isOn: $viewModel.autoPrioritizeFuzzyScore)
-        } label: {
-            Label("Sort: \(viewModel.currentSortPreference.field.displayName)", systemImage: "arrow.up.arrow.down")
-                .font(.caption)
-        }
-        .menuStyle(.borderlessButton)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 6))
     }
 }

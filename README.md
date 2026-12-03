@@ -77,9 +77,12 @@
 
 | Shortcut | Action |
 | --- | --- |
-| `⌘O` | Add Folder(s) to Index |
+| `⌘O` | Target a Specific Folder |
+| `⇧⌘H` | Scan Everything (Home `~`) |
 | `⌘R` | Incremental Rescan |
 | `⌘F` | Focus Fuzzy Search |
+| `⇧⌘F` | Toggle Filters Drawer |
+| `⌘I` | Toggle Inspector Drawer |
 | `⌘0` | Switch to All Files |
 | `⌘1` – `⌘5` | Switch to Audio (`1`), Video (`2`), Images (`3`), Documents (`4`), Code (`5`) |
 | `Space` | Toggle Quick Look Preview (`QLPreviewPanel`) |
@@ -103,7 +106,7 @@
 ```bash
 ./scripts/test.sh
 ```
-*(Automatically detects Xcode vs Command Line Tools `TestingMacros` plugin and runs all 24 Swift Testing cases across 7 suites.)*
+*(Automatically detects Xcode vs Command Line Tools `TestingMacros` plugin and runs all 25 Swift Testing cases across 7 suites.)*
 
 ### Build & Run
 ```bash

@@ -6,6 +6,7 @@ public struct FileInspectorView: View {
 
     @State private var thumbnail: NSImage?
     @State private var textSnippet: String?
+    @State private var compatibleApps: [InstalledAppChoice] = []
     @State private var newTagText: String = ""
 
     public init(viewModel: StrataViewModel) {
@@ -128,11 +129,10 @@ public struct FileInspectorView: View {
 
                     HStack(spacing: 8) {
                         Menu {
-                            let apps = FileActionsService.shared.compatibleApplications(for: file.url)
-                            if apps.isEmpty {
+                            if compatibleApps.isEmpty {
                                 Text("No apps registered")
                             } else {
-                                ForEach(apps) { app in
+                                ForEach(compatibleApps) { app in
                                     Button(app.name) {
                                         FileActionsService.shared.open([file.url], withApplicationAt: app.url)
                                     }
@@ -248,8 +248,9 @@ public struct FileInspectorView: View {
             .padding(14)
         }
         .task(id: file.path) {
-            thumbnail = await ThumbnailCache.shared.loadThumbnail(for: file.url, size: CGSize(width: 320, height: 220))
+            thumbnail = await ThumbnailCache.shared.loadThumbnail(for: file.url, size: CGSize(width: 280, height: 190))
             textSnippet = await Self.loadTextSnippetIfApplicable(file: file)
+            compatibleApps = FileActionsService.shared.compatibleApplications(for: file.url)
         }
     }
 

@@ -30,16 +30,33 @@ struct StrataApp: App {
         .defaultSize(width: 1280, height: 800)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Add Folder to Index...") {
-                    viewModel.pickAndAddFolders()
+                Button("Target Folder...") {
+                    viewModel.targetSingleFolder()
                 }
                 .keyboardShortcut("o", modifiers: .command)
+
+                Button("Scan Everything (Home)") {
+                    viewModel.switchToScanEverythingHome()
+                }
+                .keyboardShortcut("h", modifiers: [.command, .shift])
 
                 Button("Rescan Indexed Folders") {
                     viewModel.rescan(incremental: true)
                 }
                 .keyboardShortcut("r", modifiers: .command)
                 .disabled(viewModel.config.rootFolderPaths.isEmpty)
+            }
+
+            CommandGroup(after: .sidebar) {
+                Button("Toggle Inspector") {
+                    viewModel.showInspector.toggle()
+                }
+                .keyboardShortcut("i", modifiers: .command)
+
+                Button("Toggle Filters") {
+                    viewModel.showFiltersBar.toggle()
+                }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
             }
 
             CommandGroup(after: .textEditing) {

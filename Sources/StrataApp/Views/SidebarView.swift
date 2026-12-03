@@ -13,9 +13,8 @@ public struct SidebarView: View {
             get: { viewModel.selectedScope },
             set: { if let newVal = $0 { viewModel.selectedScope = newVal } }
         )) {
-            Section("Overview") {
+            Section("Library") {
                 sidebarRow(
-                    scope: .allFiles,
                     title: "All Files",
                     systemImage: "square.stack.3d.up.fill",
                     tint: .primary,
@@ -25,22 +24,8 @@ public struct SidebarView: View {
                 )
                 .tag(SidebarScope.allFiles)
 
-                sidebarRow(
-                    scope: .pinned,
-                    title: "Pinned",
-                    systemImage: "pin.fill",
-                    tint: .yellow,
-                    count: viewModel.config.pinnedFilePaths.count,
-                    bytes: nil,
-                    shortcutBadge: nil
-                )
-                .tag(SidebarScope.pinned)
-            }
-
-            Section("Categories") {
                 ForEach(FileCategory.allCases) { category in
                     sidebarRow(
-                        scope: .category(category),
                         title: category.displayName,
                         systemImage: category.systemImage,
                         tint: StrataTheme.color(for: category),
@@ -50,6 +35,16 @@ public struct SidebarView: View {
                     )
                     .tag(SidebarScope.category(category))
                 }
+
+                sidebarRow(
+                    title: "Pinned",
+                    systemImage: "pin.fill",
+                    tint: .yellow,
+                    count: viewModel.config.pinnedFilePaths.count,
+                    bytes: nil,
+                    shortcutBadge: nil
+                )
+                .tag(SidebarScope.pinned)
             }
 
             Section {
@@ -85,14 +80,34 @@ public struct SidebarView: View {
             }
 
             Section {
-                if viewModel.config.rootFolderPaths.isEmpty {
-                    Button {
-                        viewModel.pickAndAddFolders()
-                    } label: {
-                        Label("Add Folder to Index...", systemImage: "folder.badge.plus")
-                            .foregroundStyle(Color.accentColor)
+                if viewModel.isIndexingEverythingHome {
+                    HStack(spacing: 8) {
+                        Image(systemName: "house.fill")
+                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Everything (Home)")
+                                .font(.callout)
+                            Text("Desktop, Docs, Music, Movies, Pictures, Code")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        if viewModel.config.scannerPreferences.watchFolderLiveUpdates {
+                            Circle()
+                                .fill(Color.green)
+                                .frame(width: 6, height: 6)
+                                .help("Live FSEvents watcher active")
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Target Specific Folder...") {
+                            viewModel.targetSingleFolder()
+                        }
+                        Button("Add Additional Folder...") {
+                            viewModel.pickAndAddFolders()
+                        }
+                    }
                 } else {
                     ForEach(viewModel.config.rootFolderPaths, id: \.self) { path in
                         let url = URL(fileURLWithPath: path)
@@ -114,16 +129,14 @@ public struct SidebarView: View {
                                 Circle()
                                     .fill(Color.green)
                                     .frame(width: 6, height: 6)
-                                    .help("Live FSEvents watcher active")
                             }
                         }
                         .contextMenu {
                             Button("Reveal in Finder") {
                                 FileActionsService.shared.revealInFinder([url])
                             }
-                            Button("Scope Search to Folder") {
-                                viewModel.filterCriteria.selectedFolderPath = path
-                                viewModel.filterCriteria.searchScope = .selectedFolder
+                            Button("Scan Everything (Home)") {
+                                viewModel.switchToScanEverythingHome()
                             }
                             Divider()
                             Button("Remove Folder", role: .destructive) {
@@ -131,19 +144,38 @@ public struct SidebarView: View {
                             }
                         }
                     }
-                }
-            } header: {
-                HStack {
-                    Text("Indexed Folders")
-                    Spacer()
+
                     Button {
-                        viewModel.pickAndAddFolders()
+                        viewModel.switchToScanEverythingHome()
                     } label: {
-                        Image(systemName: "plus")
+                        Label("Reset to Everything (~)", systemImage: "house")
                             .font(.caption)
                     }
                     .buttonStyle(.borderless)
-                    .help("Add folder (⌘O)")
+                }
+            } header: {
+                HStack {
+                    Text("Index Scope")
+                    Spacer()
+                    Menu {
+                        Button("Target Specific Folder...") {
+                            viewModel.targetSingleFolder()
+                        }
+                        Button("Add Additional Folder...") {
+                            viewModel.pickAndAddFolders()
+                        }
+                        if !viewModel.isIndexingEverythingHome {
+                            Divider()
+                            Button("Scan Everything (Home ~)") {
+                                viewModel.switchToScanEverythingHome()
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.caption)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
                 }
             }
         }
@@ -155,7 +187,7 @@ public struct SidebarView: View {
                     Button {
                         viewModel.showCodeLanguagesSheet = true
                     } label: {
-                        Label("Languages", systemImage: "slider.horizontal.3")
+                        Label("Languages", systemImage: "chevron.left.forwardslash.chevron.right")
                             .font(.caption)
                             .frame(maxWidth: .infinity)
                     }
@@ -163,6 +195,7 @@ public struct SidebarView: View {
                     .controlSize(.small)
 
                     Button {
+                        viewModel.ensureInsightsComputed()
                         viewModel.showInsightsSheet = true
                     } label: {
                         Label("Insights", systemImage: "chart.pie.fill")
@@ -182,7 +215,6 @@ public struct SidebarView: View {
 
     @ViewBuilder
     private func sidebarRow(
-        scope: SidebarScope,
         title: String,
         systemImage: String,
         tint: Color,

@@ -258,7 +258,7 @@ private actor ScanStateCoordinator {
         }
 
         let now = CFAbsoluteTimeGetCurrent()
-        if let onProgress, (now - lastProgressReportTime >= 0.06 || (queue.isEmpty && activeWorkers == 0)) {
+        if let onProgress, (now - lastProgressReportTime >= 0.12 || (queue.isEmpty && activeWorkers == 0)) {
             lastProgressReportTime = now
             let snapshot = ScanProgress(
                 scannedFiles: collectedFiles.count,
@@ -384,7 +384,8 @@ private actor ScanStateCoordinator {
         let classification = classifier.classify(
             fileName: url.lastPathComponent,
             utType: utType,
-            fileURL: url
+            fileURL: url,
+            fileSize: size
         )
 
         let indexed = IndexedFile(
